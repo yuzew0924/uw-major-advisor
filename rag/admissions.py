@@ -115,6 +115,7 @@ class Admissions:
 
     def answer(self, question: str, *, today: date | None = None) -> str | None:
         q = question.lower()
+        chinese = bool(re.search(r"[\u4e00-\u9fff]", question))
         if not re.search(r"prerequisit|入学先修|申请先修|先修要求", q):
             return None
         courses = self.extract_courses(question)
@@ -127,7 +128,11 @@ class Admissions:
         reverse = bool(courses and re.search(r"which majors|哪些\s*(?:major|专业)", q))
         if not reverse and len(majors) != 1:
             if re.fullmatch(r"info[ -]*200\s+prerequisites?\s*\??", q.strip()):
-                return "你想查 INFO 200 本身的选课先修条件，还是它能满足哪个专业的入学要求？"
+                return (
+                    "你想查 INFO 200 本身的选课先修条件，还是它能满足哪个专业的入学要求？"
+                    if chinese else
+                    "Do you mean the prerequisites for taking INFO 200, or which major admission requirement INFO 200 satisfies?"
+                )
             return None
         if re.search(r"\b(?:freshman|first.year|direct.to.major)\b|新生直录", q):
             return None
@@ -157,7 +162,11 @@ class Admissions:
                         continue
                     if applicant and requirement.applicant_types and applicant not in requirement.applicant_types:
                         if requirement.id == "info200":
-                            results.add(f"- INFO 200：同步申请转入 UW 的申请人可在入读后修读。[官网]({policy.source_url})")
+                            results.add(
+                                f"- INFO 200：同步申请转入 UW 的申请人可在入读后修读。[官网]({policy.source_url})"
+                                if chinese else
+                                f"- Transfer applicants may complete INFO 200 after admission. [Official source]({policy.source_url})"
+                            )
                         continue
                     missing = [item.course for item in option.all_of if item.course not in courses]
                     if missing and any(
@@ -170,14 +179,31 @@ class Admissions:
                     scope = ""
                     if requirement.applicant_types and not applicant:
                         scope = "（UW Seattle 在读生申请时须完成。同步申请转入 UW 的申请人可入读后修读。）"
-                    results.add(
+                    if chinese:
+                        results.add(
                         f"- {code}（{campus}）→ {self.majors[major_id].name} · "
                         f"**{requirement.label}**：{outcome}。{scope} [官网]({policy.source_url})"
-                    )
+                        )
+                    else:
+                        outcome = (
+                            f"is part of a combination option; also complete {' + '.join(missing)}"
+                            if missing else "satisfies this requirement's course option"
+                        )
+                        scope = (
+                            " Current UW Seattle students must complete it before applying; transfer applicants may complete it after admission."
+                            if requirement.applicant_types and not applicant else ""
+                        )
+                        results.add(
+                            f"- {code} ({campus}) {outcome} for Informatics "
+                            f"**{requirement.label}**.{scope} [Official source]({policy.source_url})"
+                        )
             if reverse:
                 covered = sum(bool(policies) for policies in active.values())
                 matches = "\n".join(sorted(results)) or "已核对的课程选项中没有找到匹配。"
-                return f"{matches}\n\n结构化覆盖：本地清单中 {covered}/{len(self.majors)} 个专业有适用政策。清单目前只收录首批专业。"
+                if chinese:
+                    return f"{matches}\n\n结构化覆盖：本地清单中 {covered}/{len(self.majors)} 个专业有适用政策。清单目前只收录首批专业。"
+                matches = "\n".join(sorted(results)) or "No matching verified course options were found."
+                return f"{matches}\n\nCoverage: {covered}/{len(self.majors)} listed majors have applicable policies. The registry currently covers an initial subset of majors."
             if not results:
                 return None
         else:
@@ -185,17 +211,32 @@ class Admissions:
                 for policy in policies:
                     for requirement in policy.requirements:
                         if applicant and requirement.applicant_types and applicant not in requirement.applicant_types:
-                            results.add("- **INFO 200**：同步申请转入 UW 的申请人可入读后修读。")
+                            results.add(
+                                "- **INFO 200**：同步申请转入 UW 的申请人可入读后修读。"
+                                if chinese else "- **INFO 200**: Transfer applicants may complete this after admission."
+                            )
                             continue
                         options = [
                             " + ".join(f"{item.course}（{item.campus}）" for item in option.all_of)
                             for option in requirement.options
                         ]
                         if requirement.designation:
-                            options.append(f"带 {requirement.designation} 标记的课程，排除 {', '.join(requirement.excluded_courses)}")
+                            options.append(
+                                f"带 {requirement.designation} 标记的课程，排除 {', '.join(requirement.excluded_courses)}"
+                                if chinese else
+                                f"A course with the {requirement.designation} designation, excluding {', '.join(requirement.excluded_courses)}"
+                            )
                         scope = "（UW Seattle 在读生须在申请前完成，同步申请转入 UW 者可入读后修读）" if requirement.applicant_types else ""
-                        results.add(f"- **{requirement.label}**{scope}：{'、'.join(options)}")
-                    results.add(f"[{self.majors[major_id].name} 官方先修要求]({policy.source_url})")
+                        if chinese:
+                            results.add(f"- **{requirement.label}**{scope}：{'、'.join(options)}")
+                        else:
+                            scope = (
+                                " (required before applying for current UW Seattle students; deferred for transfer applicants)"
+                                if requirement.applicant_types else ""
+                            )
+                            results.add(f"- **{requirement.label}**{scope}: {'; '.join(options)}")
+                    label = "官方先修要求" if chinese else "official prerequisites"
+                    results.add(f"[{self.majors[major_id].name} {label}]({policy.source_url})")
         return "\n".join(sorted(results)) if results else None
 
 
